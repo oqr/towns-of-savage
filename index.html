@@ -1,0 +1,1046 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Towns of Savage</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #111; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; font-family: 'Courier New', monospace; }
+  canvas { border: 2px solid #333; image-rendering: pixelated; }
+  #ui { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 20px; align-items: center; color: white; font-size: 18px; text-shadow: 2px 2px 0 #000; z-index: 10; }
+  #hearts { display: flex; gap: 4px; }
+  .heart { width: 24px; height: 24px; font-size: 20px; }
+  #inventory { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); color: white; font-size: 14px; text-shadow: 2px 2px 0 #000; z-index: 10; background: rgba(0,0,0,0.6); padding: 8px 16px; border-radius: 8px; }
+  #message { position: absolute; top: 50px; left: 50%; transform: translateX(-50%); color: #ffdd44; font-size: 22px; font-weight: bold; text-shadow: 2px 2px 0 #000; z-index: 10; opacity: 0; transition: opacity 0.3s; }
+  #title-screen { position: absolute; inset: 0; background: #111; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 100; }
+  #title-screen h1 { color: #ff4444; font-size: 48px; text-shadow: 3px 3px 0 #000; margin-bottom: 10px; }
+  #title-screen p { color: #aaa; font-size: 18px; margin-bottom: 30px; }
+  #title-screen .start-btn { color: white; font-size: 24px; cursor: pointer; animation: pulse 1.5s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+  #level-screen { position: absolute; inset: 0; background: rgba(0,0,0,0.85); display: none; flex-direction: column; justify-content: center; align-items: center; z-index: 100; }
+  #level-screen h2 { color: #44ff44; font-size: 36px; margin-bottom: 10px; }
+  #level-screen p { color: #aaa; font-size: 18px; margin-bottom: 20px; }
+  #level-screen .start-btn { color: white; font-size: 20px; cursor: pointer; animation: pulse 1.5s infinite; }
+  #win-screen { position: absolute; inset: 0; background: rgba(0,0,0,0.9); display: none; flex-direction: column; justify-content: center; align-items: center; z-index: 100; }
+  #win-screen h1 { color: gold; font-size: 48px; margin-bottom: 20px; }
+  #win-screen p { color: white; font-size: 20px; margin-bottom: 10px; }
+  #win-screen .start-btn { color: white; font-size: 20px; cursor: pointer; animation: pulse 1.5s infinite; margin-top: 20px; }
+  #controls { position: absolute; top: 10px; right: 10px; color: #666; font-size: 12px; z-index: 10; text-align: right; line-height: 1.6; }
+</style>
+</head>
+<body>
+
+<div id="title-screen">
+  <h1>THE TOWNS OF SAVAGE</h1>
+  <p>Hunt. Chop. Sell. Save every town.</p>
+  <div class="start-btn">[ Press ENTER to start ]</div>
+</div>
+
+<div id="level-screen">
+  <h2 id="level-title">Town 1</h2>
+  <p id="level-goal">Goal: $100</p>
+  <p id="level-needs">This town needs: Wood, Meat</p>
+  <div class="start-btn">[ Press ENTER to continue ]</div>
+</div>
+
+<div id="win-screen">
+  <h1>YOU SAVED EVERY TOWN!</h1>
+  <p>The hero of all 10 Towns of Savage!</p>
+  <p id="win-money">Total earned: $0</p>
+  <p>🎆🎇🎆🎇🎆🎇🎆🎇</p>
+  <div class="start-btn">[ Press ENTER to play again ]</div>
+</div>
+
+<div id="ui">
+  <div id="hearts"></div>
+  <div id="money">$0</div>
+  <div id="town-label">Town 1</div>
+  <div id="goal-label">Goal: $100</div>
+  <div id="weapon-label">Weapon: Wooden Axe</div>
+</div>
+
+<div id="message"></div>
+
+<div id="inventory"></div>
+
+<div id="controls">
+  Arrow keys: Move<br>
+  Space: Chop / Attack<br>
+  S: Sell (in town)<br>
+  E: Shop (at store)
+</div>
+
+<canvas id="game" width="800" height="600"></canvas>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+// ---- GAME STATE ----
+const TILE = 32;
+const MAP_W = 80;
+const MAP_H = 60;
+const VIEW_W = 25; // tiles visible
+const VIEW_H = 19;
+
+const TOWN_COLORS = ['#ff4444','#4488ff','#44dd44','#ffaa00','#ff44ff','#44ffff','#ff8844','#aa44ff','#ffff44','#88ff88'];
+const TOWN_GOALS = [100, 500, 2000, 8000, 25000, 80000, 250000, 800000, 2500000, 10000000];
+const TOWN_NEEDS = [
+  ['Wood','Meat'],
+  ['Wood','Meat','Berries'],
+  ['Meat','Stone','Berries'],
+  ['Wood','Meat','Stone','Mushrooms'],
+  ['Meat','Stone','Mushrooms','Crystal'],
+  ['Wood','Stone','Crystal','Dragon Scale'],
+  ['Meat','Mushrooms','Crystal','Dragon Scale'],
+  ['Stone','Crystal','Dragon Scale','Unicorn Horn'],
+  ['Crystal','Dragon Scale','Unicorn Horn'],
+  ['Dragon Scale','Unicorn Horn','Ancient Gem']
+];
+
+const WEAPONS = [
+  { name: 'Wooden Axe', damage: 1, range: 1, cost: 0, speed: 1 },
+  { name: 'Stone Sword', damage: 2, range: 1, cost: 0, speed: 1 },
+  { name: 'Iron Axe', damage: 3, range: 1, cost: 200, speed: 1.2 },
+  { name: 'Steel Sword', damage: 5, range: 1.2, cost: 1000, speed: 1.5 },
+  { name: 'Crossbow', damage: 8, range: 3, cost: 5000, speed: 1 },
+  { name: 'Magic Staff', damage: 12, range: 4, cost: 20000, speed: 1.3 },
+  { name: 'Cannon', damage: 20, range: 5, cost: 100000, speed: 0.8 },
+  { name: 'Laser Gun', damage: 35, range: 6, cost: 500000, speed: 1.5 },
+  { name: 'Laser Tank', damage: 60, range: 8, cost: 2000000, speed: 1 },
+];
+
+const ANIMAL_TYPES = [
+  { name: 'Squirrel', hp: 2, speed: 1.5, damage: 0, drops: ['Meat'], dropVal: 5, color: '#aa6633', size: 0.5, hostile: false, minTown: 0 },
+  { name: 'Rabbit', hp: 2, speed: 2, damage: 0, drops: ['Meat'], dropVal: 4, color: '#ccaa88', size: 0.5, hostile: false, minTown: 0 },
+  { name: 'Deer', hp: 5, speed: 1.2, damage: 0, drops: ['Meat'], dropVal: 15, color: '#886633', size: 0.8, hostile: false, minTown: 0 },
+  { name: 'Wolf', hp: 8, speed: 1.8, damage: 1, drops: ['Meat'], dropVal: 25, color: '#777777', size: 0.7, hostile: true, minTown: 1 },
+  { name: 'Bear', hp: 15, speed: 1, damage: 2, drops: ['Meat'], dropVal: 50, color: '#553311', size: 1.1, hostile: true, minTown: 2 },
+  { name: 'Unicorn', hp: 25, speed: 2, damage: 1, drops: ['Unicorn Horn'], dropVal: 200, color: '#ffffff', size: 1, hostile: false, minTown: 4 },
+  { name: 'Dragon', hp: 60, speed: 1.5, damage: 4, drops: ['Dragon Scale'], dropVal: 500, color: '#dd2222', size: 1.4, hostile: true, minTown: 5 },
+];
+
+const RESOURCE_TYPES = [
+  { name: 'Tree', hp: 3, drops: ['Wood'], dropVal: 8, color: '#225511', trunk: '#664422', minTown: 0 },
+  { name: 'Berry Bush', hp: 1, drops: ['Berries'], dropVal: 6, color: '#cc44aa', trunk: '#336622', minTown: 1 },
+  { name: 'Rock', hp: 5, drops: ['Stone'], dropVal: 12, color: '#888888', trunk: '#666666', minTown: 2 },
+  { name: 'Mushroom', hp: 1, drops: ['Mushrooms'], dropVal: 18, color: '#ff6644', trunk: '#ddddaa', minTown: 3 },
+  { name: 'Crystal', hp: 8, drops: ['Crystal'], dropVal: 40, color: '#66ddff', trunk: '#4488aa', minTown: 4 },
+  { name: 'Ancient Ruin', hp: 15, drops: ['Ancient Gem'], dropVal: 300, color: '#ffcc00', trunk: '#aa8800', minTown: 7 },
+];
+
+let state = 'title'; // title, levelIntro, playing, win
+let currentTown = 0;
+let money = 0;
+let totalEarned = 0;
+let inventory = {};
+let maxHp = 5;
+let hp = 5;
+let ownedWeapons = [0, 1]; // indices into WEAPONS
+let currentWeapon = 0;
+let attackCooldown = 0;
+let hurtCooldown = 0;
+let messageTimer = 0;
+let messageText = '';
+
+let player = { x: 10, y: 10, dir: 0, moving: false }; // dir: 0=down,1=left,2=up,3=right
+let camera = { x: 0, y: 0 };
+
+let map = []; // 2d array: 0=grass, 1=forest_floor, 2=town_ground, 3=water, 4=mountain, 5=cave_floor
+let houses = [];
+let shop = null;
+let resources = [];
+let animals = [];
+let particles = [];
+let drops = [];
+
+const keys = {};
+
+// ---- MAP GENERATION ----
+function generateMap() {
+  map = [];
+  houses = [];
+  resources = [];
+  animals = [];
+  drops = [];
+  particles = [];
+
+  // Fill with grass
+  for (let y = 0; y < MAP_H; y++) {
+    map[y] = [];
+    for (let x = 0; x < MAP_W; x++) {
+      map[y][x] = 0;
+    }
+  }
+
+  // Town area (left side)
+  const townX = 3, townY = 3, townW = 14, townH = 12;
+  for (let y = townY; y < townY + townH; y++) {
+    for (let x = townX; x < townX + townW; x++) {
+      map[y][x] = 2;
+    }
+  }
+
+  // Place houses (rainbow colors)
+  const houseColors = ['#ff4444','#ff8800','#ffdd00','#44dd44','#4488ff','#8844ff','#ff44ff','#44ffff'];
+  let hIdx = 0;
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 4; col++) {
+      const hx = townX + 1 + col * 3;
+      const hy = townY + 1 + row * 4;
+      if (hIdx < 8) {
+        houses.push({ x: hx, y: hy, w: 2, h: 2, color: houseColors[hIdx % houseColors.length] });
+        // Block those tiles
+        for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) map[hy+dy][hx+dx] = 6; // solid
+        hIdx++;
+      }
+    }
+  }
+
+  // Shop
+  shop = { x: townX + townW - 3, y: townY + townH - 3, w: 2, h: 2 };
+  for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) map[shop.y+dy][shop.x+dx] = 7; // shop tile
+
+  // Forest (right and bottom)
+  for (let y = 0; y < MAP_H; y++) {
+    for (let x = 0; x < MAP_W; x++) {
+      if (map[y][x] === 0) {
+        if (x > townX + townW + 2 || y > townY + townH + 2) {
+          map[y][x] = 1; // forest floor
+        }
+      }
+    }
+  }
+
+  // Water (a pond)
+  const pondX = 40 + Math.floor(Math.random()*10);
+  const pondY = 20 + Math.floor(Math.random()*10);
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -3; dx <= 3; dx++) {
+      const d = Math.sqrt(dx*dx + dy*dy);
+      if (d < 3 && pondY+dy >= 0 && pondY+dy < MAP_H && pondX+dx >= 0 && pondX+dx < MAP_W) {
+        map[pondY+dy][pondX+dx] = 3;
+      }
+    }
+  }
+
+  // Mountain area
+  const mtX = 55 + Math.floor(Math.random()*10);
+  const mtY = 10 + Math.floor(Math.random()*10);
+  for (let dy = -4; dy <= 4; dy++) {
+    for (let dx = -5; dx <= 5; dx++) {
+      const d = Math.sqrt(dx*dx*0.5 + dy*dy);
+      if (d < 4.5 && mtY+dy >= 0 && mtY+dy < MAP_H && mtX+dx >= 0 && mtX+dx < MAP_W) {
+        map[mtY+dy][mtX+dx] = 4;
+      }
+    }
+  }
+
+  // Cave (in forest)
+  const caveX = 30 + Math.floor(Math.random()*10);
+  const caveY = 35 + Math.floor(Math.random()*10);
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -3; dx <= 3; dx++) {
+      const d = Math.sqrt(dx*dx + dy*dy);
+      if (d < 3 && caveY+dy >= 0 && caveY+dy < MAP_H && caveX+dx >= 0 && caveX+dx < MAP_W) {
+        map[caveY+dy][caveX+dx] = 5;
+      }
+    }
+  }
+
+  // Place resources
+  const numResources = 60 + currentTown * 10;
+  for (let i = 0; i < numResources; i++) {
+    const eligible = RESOURCE_TYPES.filter(r => r.minTown <= currentTown);
+    const type = eligible[Math.floor(Math.random() * eligible.length)];
+    let rx, ry, tries = 0;
+    do {
+      rx = Math.floor(Math.random() * MAP_W);
+      ry = Math.floor(Math.random() * MAP_H);
+      tries++;
+    } while (tries < 50 && (map[ry][rx] !== 1 && map[ry][rx] !== 5));
+    if (map[ry][rx] === 1 || map[ry][rx] === 5) {
+      resources.push({ x: rx, y: ry, type: type, hp: type.hp, maxHp: type.hp });
+    }
+  }
+
+  // Place animals
+  const numAnimals = 15 + currentTown * 5;
+  for (let i = 0; i < numAnimals; i++) {
+    const eligible = ANIMAL_TYPES.filter(a => a.minTown <= currentTown);
+    const type = eligible[Math.floor(Math.random() * eligible.length)];
+    let ax, ay, tries = 0;
+    do {
+      ax = Math.floor(Math.random() * MAP_W);
+      ay = Math.floor(Math.random() * MAP_H);
+      tries++;
+    } while (tries < 50 && map[ay][ax] !== 1 && map[ay][ax] !== 5 && map[ay][ax] !== 0);
+    animals.push({
+      x: ax + 0.5, y: ay + 0.5, type: type, hp: type.hp, maxHp: type.hp,
+      dir: Math.random() * Math.PI * 2, moveTimer: Math.random() * 120,
+      knockback: 0, kbDir: 0
+    });
+  }
+
+  // Player start
+  player.x = townX + townW / 2;
+  player.y = townY + townH / 2;
+}
+
+// ---- INPUT ----
+document.addEventListener('keydown', e => {
+  keys[e.code] = true;
+
+  if (state === 'title' && e.code === 'Enter') {
+    state = 'levelIntro';
+    showLevelIntro();
+    return;
+  }
+  if (state === 'levelIntro' && e.code === 'Enter') {
+    state = 'playing';
+    document.getElementById('level-screen').style.display = 'none';
+    generateMap();
+    return;
+  }
+  if (state === 'win' && e.code === 'Enter') {
+    // Reset everything
+    currentTown = 0; money = 0; totalEarned = 0; inventory = {};
+    hp = maxHp; ownedWeapons = [0,1]; currentWeapon = 0;
+    state = 'levelIntro';
+    document.getElementById('win-screen').style.display = 'none';
+    showLevelIntro();
+    return;
+  }
+
+  if (state !== 'playing') return;
+
+  // Sell
+  if (e.code === 'KeyS') {
+    sell();
+  }
+
+  // Shop
+  if (e.code === 'KeyE') {
+    openShop();
+  }
+
+  // Switch weapon
+  if (e.code === 'KeyQ') {
+    if (ownedWeapons.length > 1) {
+      let idx = ownedWeapons.indexOf(currentWeapon);
+      idx = (idx + 1) % ownedWeapons.length;
+      currentWeapon = ownedWeapons[idx];
+      showMessage('Equipped: ' + WEAPONS[currentWeapon].name);
+    }
+  }
+
+  e.preventDefault();
+});
+
+document.addEventListener('keyup', e => {
+  keys[e.code] = false;
+});
+
+function showLevelIntro() {
+  document.getElementById('title-screen').style.display = 'none';
+  document.getElementById('level-screen').style.display = 'flex';
+  document.getElementById('level-title').textContent = 'Town ' + (currentTown + 1);
+  document.getElementById('level-title').style.color = TOWN_COLORS[currentTown];
+  document.getElementById('level-goal').textContent = 'Goal: $' + TOWN_GOALS[currentTown].toLocaleString();
+  document.getElementById('level-needs').textContent = 'This town needs: ' + TOWN_NEEDS[currentTown].join(', ');
+}
+
+function showMessage(text) {
+  messageText = text;
+  messageTimer = 120;
+  const el = document.getElementById('message');
+  el.textContent = text;
+  el.style.opacity = 1;
+}
+
+function isInTown(x, y) {
+  const tx = Math.floor(x), ty = Math.floor(y);
+  return tx >= 0 && tx < MAP_W && ty >= 0 && ty < MAP_H && map[ty][tx] === 2;
+}
+
+function isNearShop(x, y) {
+  if (!shop) return false;
+  const dx = x - (shop.x + 1);
+  const dy = y - (shop.y + 1);
+  return Math.sqrt(dx*dx + dy*dy) < 3.5;
+}
+
+function sell() {
+  if (!isInTown(player.x, player.y)) {
+    showMessage('Go to town to sell!');
+    return;
+  }
+  const needs = TOWN_NEEDS[currentTown];
+  let sold = 0;
+  for (const item of needs) {
+    if (inventory[item] && inventory[item].count > 0) {
+      const val = inventory[item].count * inventory[item].value;
+      money += val;
+      totalEarned += val;
+      sold += val;
+      // Particles
+      for (let i = 0; i < 5; i++) {
+        particles.push({ x: player.x, y: player.y - 0.5, vx: (Math.random()-0.5)*2, vy: -Math.random()*2, life: 40, color: '#ffdd00', text: '' });
+      }
+      delete inventory[item];
+    }
+  }
+  if (sold > 0) {
+    showMessage('Sold for $' + sold.toLocaleString() + '!');
+    particles.push({ x: player.x, y: player.y - 1, vx: 0, vy: -1, life: 60, color: '#44ff44', text: '+$' + sold.toLocaleString() });
+  } else {
+    showMessage('Nothing to sell here.');
+  }
+
+  // Check goal
+  if (money >= TOWN_GOALS[currentTown]) {
+    currentTown++;
+    if (currentTown >= 10) {
+      state = 'win';
+      document.getElementById('win-screen').style.display = 'flex';
+      document.getElementById('win-money').textContent = 'Total earned: $' + totalEarned.toLocaleString();
+      // Fireworks
+    } else {
+      money = money; // keep leftover
+      state = 'levelIntro';
+      showLevelIntro();
+    }
+  }
+}
+
+function openShop() {
+  if (!isNearShop(player.x, player.y)) {
+    showMessage('Walk to the shop first!');
+    return;
+  }
+  // Find cheapest weapon player doesn't own
+  for (let i = 0; i < WEAPONS.length; i++) {
+    if (!ownedWeapons.includes(i) && money >= WEAPONS[i].cost && WEAPONS[i].cost > 0) {
+      money -= WEAPONS[i].cost;
+      ownedWeapons.push(i);
+      currentWeapon = i;
+      showMessage('Bought ' + WEAPONS[i].name + '!');
+      return;
+    }
+  }
+  // Show what's next
+  for (let i = 0; i < WEAPONS.length; i++) {
+    if (!ownedWeapons.includes(i) && WEAPONS[i].cost > 0) {
+      showMessage('Next: ' + WEAPONS[i].name + ' ($' + WEAPONS[i].cost.toLocaleString() + ')');
+      return;
+    }
+  }
+  showMessage('You own all weapons!');
+}
+
+function isSolid(x, y) {
+  const tx = Math.floor(x), ty = Math.floor(y);
+  if (tx < 0 || tx >= MAP_W || ty < 0 || ty >= MAP_H) return true;
+  const t = map[ty][tx];
+  return t === 3 || t === 4 || t === 6; // water, mountain, house
+}
+
+// ---- UPDATE ----
+function update() {
+  if (state !== 'playing') return;
+
+  const speed = 0.08;
+  let dx = 0, dy = 0;
+
+  if (keys['ArrowLeft'] || keys['KeyA']) { dx -= 1; player.dir = 1; }
+  if (keys['ArrowRight'] || keys['KeyD']) { dx += 1; player.dir = 3; }
+  if (keys['ArrowUp'] || keys['KeyW']) { dy -= 1; player.dir = 2; }
+  if (keys['ArrowDown']) { dy += 1; player.dir = 0; }
+
+  if (dx !== 0 || dy !== 0) {
+    const len = Math.sqrt(dx*dx + dy*dy);
+    dx = dx/len * speed;
+    dy = dy/len * speed;
+    player.moving = true;
+
+    const nx = player.x + dx;
+    const ny = player.y + dy;
+    if (!isSolid(nx, player.y)) player.x = nx;
+    if (!isSolid(player.x, ny)) player.y = ny;
+
+    // Clamp
+    player.x = Math.max(0.3, Math.min(MAP_W - 0.3, player.x));
+    player.y = Math.max(0.3, Math.min(MAP_H - 0.3, player.y));
+  } else {
+    player.moving = false;
+  }
+
+  // Attack cooldown
+  if (attackCooldown > 0) attackCooldown--;
+  if (hurtCooldown > 0) hurtCooldown--;
+
+  // Attack
+  if (keys['Space'] && attackCooldown <= 0) {
+    attack();
+    attackCooldown = Math.floor(20 / WEAPONS[currentWeapon].speed);
+  }
+
+  // Pickup drops
+  for (let i = drops.length - 1; i >= 0; i--) {
+    const d = drops[i];
+    const dist = Math.sqrt((player.x - d.x)**2 + (player.y - d.y)**2);
+    if (dist < 1) {
+      if (!inventory[d.item]) inventory[d.item] = { count: 0, value: d.value };
+      inventory[d.item].count++;
+      // Pickup particle
+      particles.push({ x: d.x, y: d.y - 0.5, vx: 0, vy: -1, life: 30, color: '#ffffff', text: '+' + d.item });
+      drops.splice(i, 1);
+    }
+    d.life--;
+    if (d.life <= 0) drops.splice(i, 1);
+  }
+
+  // Update animals
+  for (let i = animals.length - 1; i >= 0; i--) {
+    const a = animals[i];
+
+    // Knockback
+    if (a.knockback > 0) {
+      a.x += Math.cos(a.kbDir) * 0.15;
+      a.y += Math.sin(a.kbDir) * 0.15;
+      a.knockback--;
+      continue;
+    }
+
+    const distToPlayer = Math.sqrt((player.x - a.x)**2 + (player.y - a.y)**2);
+
+    if (a.fleeing && a.fleeTimer > 0) {
+      // Run away after being hit
+      const angle = Math.atan2(a.y - player.y, a.x - player.x);
+      a.x += Math.cos(angle) * a.type.speed * 0.05;
+      a.y += Math.sin(angle) * a.type.speed * 0.05;
+      a.dir = angle;
+      a.fleeTimer--;
+      if (a.fleeTimer <= 0) a.fleeing = false;
+    } else {
+      // Wander peacefully
+      a.moveTimer--;
+      if (a.moveTimer <= 0) {
+        a.dir = Math.random() * Math.PI * 2;
+        a.moveTimer = 60 + Math.random() * 120;
+      }
+      a.x += Math.cos(a.dir) * a.type.speed * 0.01;
+      a.y += Math.sin(a.dir) * a.type.speed * 0.01;
+    }
+
+    // Clamp animals to map
+    a.x = Math.max(0.5, Math.min(MAP_W - 0.5, a.x));
+    a.y = Math.max(0.5, Math.min(MAP_H - 0.5, a.y));
+
+    // Remove dead animals
+    if (a.hp <= 0) {
+      // Drop items
+      for (const drop of a.type.drops) {
+        const val = a.type.dropVal + Math.floor(Math.random() * currentTown * 5);
+        drops.push({ x: a.x, y: a.y, item: drop, value: val, life: 600 });
+      }
+      // Death particles
+      for (let p = 0; p < 8; p++) {
+        particles.push({ x: a.x, y: a.y, vx: (Math.random()-0.5)*3, vy: (Math.random()-0.5)*3, life: 20, color: a.type.color, text: '' });
+      }
+      animals.splice(i, 1);
+
+      // Respawn after delay
+      setTimeout(() => {
+        if (state !== 'playing') return;
+        const eligible = ANIMAL_TYPES.filter(t => t.minTown <= currentTown);
+        const type = eligible[Math.floor(Math.random() * eligible.length)];
+        let ax, ay, tries = 0;
+        do {
+          ax = Math.floor(Math.random() * MAP_W);
+          ay = Math.floor(Math.random() * MAP_H);
+          tries++;
+        } while (tries < 50 && map[ay][ax] !== 1 && map[ay][ax] !== 5);
+        animals.push({
+          x: ax + 0.5, y: ay + 0.5, type, hp: type.hp, maxHp: type.hp,
+          dir: Math.random() * Math.PI * 2, moveTimer: Math.random() * 120,
+          knockback: 0, kbDir: 0
+        });
+      }, 5000 + Math.random() * 5000);
+    }
+  }
+
+  // Update particles
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += (p.vx || 0) * 0.02;
+    p.y += (p.vy || 0) * 0.02;
+    p.life--;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+
+  // Message timer
+  if (messageTimer > 0) {
+    messageTimer--;
+    if (messageTimer <= 0) {
+      document.getElementById('message').style.opacity = 0;
+    }
+  }
+
+  // Camera
+  camera.x = player.x - VIEW_W / 2;
+  camera.y = player.y - VIEW_H / 2;
+  camera.x = Math.max(0, Math.min(MAP_W - VIEW_W, camera.x));
+  camera.y = Math.max(0, Math.min(MAP_H - VIEW_H, camera.y));
+
+  // UI
+  updateUI();
+}
+
+function attack() {
+  const weapon = WEAPONS[currentWeapon];
+  const range = weapon.range * TILE;
+  const dirAngles = [Math.PI/2, Math.PI, -Math.PI/2, 0]; // down, left, up, right
+  const angle = dirAngles[player.dir];
+
+  // Attack particle
+  const ax = player.x + Math.cos(angle) * 0.8;
+  const ay = player.y + Math.sin(angle) * 0.8;
+
+  // Ranged weapon particle
+  if (weapon.range > 2) {
+    for (let d = 1; d <= weapon.range; d++) {
+      const px = player.x + Math.cos(angle) * d;
+      const py = player.y + Math.sin(angle) * d;
+      particles.push({ x: px, y: py, vx: 0, vy: 0, life: 10, color: weapon.cost >= 500000 ? '#ff0000' : '#ffaa00', text: '' });
+    }
+  } else {
+    particles.push({ x: ax, y: ay, vx: 0, vy: 0, life: 8, color: '#ffaa00', text: '' });
+  }
+
+  // Hit resources
+  for (const r of resources) {
+    const dist = Math.sqrt((r.x + 0.5 - ax)**2 + (r.y + 0.5 - ay)**2);
+    if (dist < weapon.range + 0.5) {
+      r.hp -= weapon.damage;
+      particles.push({ x: r.x + 0.5, y: r.y, vx: (Math.random()-0.5)*2, vy: -1, life: 15, color: r.type.color, text: '' });
+      if (r.hp <= 0) {
+        // Drop
+        for (const drop of r.type.drops) {
+          const val = r.type.dropVal + Math.floor(Math.random() * currentTown * 3);
+          drops.push({ x: r.x + 0.5, y: r.y + 0.5, item: drop, value: val, life: 600 });
+        }
+        // Respawn
+        r.hp = r.maxHp;
+        let tries = 0;
+        do {
+          r.x = Math.floor(Math.random() * MAP_W);
+          r.y = Math.floor(Math.random() * MAP_H);
+          tries++;
+        } while (tries < 50 && map[r.y][r.x] !== 1 && map[r.y][r.x] !== 5);
+      }
+      break;
+    }
+  }
+
+  // Hit animals
+  for (const a of animals) {
+    const dist = Math.sqrt((a.x - ax)**2 + (a.y - ay)**2);
+    if (dist < weapon.range + 0.3) {
+      a.hp -= weapon.damage;
+      a.knockback = 5;
+      a.kbDir = Math.atan2(a.y - player.y, a.x - player.x);
+      particles.push({ x: a.x, y: a.y - 0.5, vx: 0, vy: -1, life: 20, color: '#ff4444', text: '-' + weapon.damage });
+      // Run away when hit
+      a.fleeing = true;
+      a.fleeTimer = 90;
+      break;
+    }
+  }
+}
+
+function updateUI() {
+  // Hearts
+  const heartsEl = document.getElementById('hearts');
+  let heartsHTML = '';
+  for (let i = 0; i < maxHp; i++) {
+    heartsHTML += `<span class="heart">${i < hp ? '❤️' : '🖤'}</span>`;
+  }
+  heartsEl.innerHTML = heartsHTML;
+
+  document.getElementById('money').textContent = '$' + money.toLocaleString();
+  document.getElementById('town-label').textContent = 'Town ' + (currentTown + 1);
+  document.getElementById('town-label').style.color = TOWN_COLORS[currentTown];
+  document.getElementById('goal-label').textContent = 'Goal: $' + TOWN_GOALS[currentTown].toLocaleString();
+  document.getElementById('weapon-label').textContent = WEAPONS[currentWeapon].name + ' (Q=switch)';
+
+  // Inventory
+  const invEl = document.getElementById('inventory');
+  const items = Object.entries(inventory).map(([k,v]) => k + ': ' + v.count).join('  |  ');
+  invEl.textContent = items || 'Inventory empty';
+}
+
+// ---- DRAW ----
+function draw() {
+  ctx.fillStyle = '#111';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  if (state === 'title' || state === 'levelIntro' || state === 'win') return;
+
+  const ox = -camera.x * TILE;
+  const oy = -camera.y * TILE;
+
+  // Draw tiles
+  const startX = Math.max(0, Math.floor(camera.x));
+  const startY = Math.max(0, Math.floor(camera.y));
+  const endX = Math.min(MAP_W, startX + VIEW_W + 2);
+  const endY = Math.min(MAP_H, startY + VIEW_H + 2);
+
+  for (let y = startY; y < endY; y++) {
+    for (let x = startX; x < endX; x++) {
+      const sx = x * TILE + ox;
+      const sy = y * TILE + oy;
+      const t = map[y][x];
+
+      if (t === 0) { // grass
+        ctx.fillStyle = '#44aa33';
+        ctx.fillRect(sx, sy, TILE, TILE);
+        // Grass detail
+        ctx.fillStyle = '#55bb44';
+        if ((x + y) % 3 === 0) ctx.fillRect(sx+8, sy+12, 3, 4);
+      } else if (t === 1) { // forest floor
+        ctx.fillStyle = '#336622';
+        ctx.fillRect(sx, sy, TILE, TILE);
+        ctx.fillStyle = '#2d5a1d';
+        if ((x * 7 + y * 3) % 5 === 0) ctx.fillRect(sx+4, sy+8, 2, 2);
+      } else if (t === 2) { // town
+        ctx.fillStyle = '#aa9966';
+        ctx.fillRect(sx, sy, TILE, TILE);
+        ctx.fillStyle = '#998855';
+        ctx.strokeStyle = '#887744';
+        ctx.lineWidth = 0.5;
+        ctx.strokeRect(sx, sy, TILE, TILE);
+      } else if (t === 3) { // water
+        ctx.fillStyle = '#2266cc';
+        ctx.fillRect(sx, sy, TILE, TILE);
+        ctx.fillStyle = '#3377dd';
+        ctx.fillRect(sx + 4 + Math.sin(Date.now()/500 + x)*4, sy + 8, 10, 3);
+      } else if (t === 4) { // mountain
+        ctx.fillStyle = '#777766';
+        ctx.fillRect(sx, sy, TILE, TILE);
+        ctx.fillStyle = '#888877';
+        // Mountain peak
+        ctx.beginPath();
+        ctx.moveTo(sx, sy + TILE);
+        ctx.lineTo(sx + TILE/2, sy);
+        ctx.lineTo(sx + TILE, sy + TILE);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(sx + TILE/2 - 3, sy + 2, 6, 4);
+      } else if (t === 5) { // cave
+        ctx.fillStyle = '#443322';
+        ctx.fillRect(sx, sy, TILE, TILE);
+        ctx.fillStyle = '#332211';
+        ctx.fillRect(sx+4, sy+4, TILE-8, TILE-8);
+      } else if (t === 6) { // house (drawn separately)
+        ctx.fillStyle = '#aa9966';
+        ctx.fillRect(sx, sy, TILE, TILE);
+      } else if (t === 7) { // shop tile
+        ctx.fillStyle = '#aa9966';
+        ctx.fillRect(sx, sy, TILE, TILE);
+      }
+    }
+  }
+
+  // Draw houses
+  for (const h of houses) {
+    const sx = h.x * TILE + ox;
+    const sy = h.y * TILE + oy;
+    // Wall
+    ctx.fillStyle = h.color;
+    ctx.fillRect(sx + 2, sy + 8, h.w * TILE - 4, h.h * TILE - 10);
+    // Roof
+    ctx.fillStyle = '#553333';
+    ctx.beginPath();
+    ctx.moveTo(sx - 2, sy + 10);
+    ctx.lineTo(sx + h.w * TILE / 2, sy - 4);
+    ctx.lineTo(sx + h.w * TILE + 2, sy + 10);
+    ctx.fill();
+    // Door
+    ctx.fillStyle = '#553322';
+    ctx.fillRect(sx + h.w * TILE / 2 - 4, sy + h.h * TILE - 14, 8, 12);
+    // Window
+    ctx.fillStyle = '#ffff88';
+    ctx.fillRect(sx + 8, sy + 16, 8, 8);
+    ctx.fillRect(sx + h.w * TILE - 18, sy + 16, 8, 8);
+  }
+
+  // Draw shop
+  if (shop) {
+    const sx = shop.x * TILE + ox;
+    const sy = shop.y * TILE + oy;
+    ctx.fillStyle = '#ddaa44';
+    ctx.fillRect(sx + 2, sy + 8, shop.w * TILE - 4, shop.h * TILE - 10);
+    ctx.fillStyle = '#885522';
+    ctx.beginPath();
+    ctx.moveTo(sx - 2, sy + 10);
+    ctx.lineTo(sx + shop.w * TILE / 2, sy - 4);
+    ctx.lineTo(sx + shop.w * TILE + 2, sy + 10);
+    ctx.fill();
+    // Sign
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 12px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('SHOP', sx + shop.w * TILE / 2, sy + 4);
+    // Door
+    ctx.fillStyle = '#553322';
+    ctx.fillRect(sx + shop.w * TILE / 2 - 5, sy + shop.h * TILE - 14, 10, 12);
+  }
+
+  // Draw resources
+  for (const r of resources) {
+    const sx = r.x * TILE + ox;
+    const sy = r.y * TILE + oy;
+    if (sx < -TILE || sx > canvas.width + TILE || sy < -TILE || sy > canvas.height + TILE) continue;
+
+    if (r.type.name === 'Tree') {
+      // Trunk
+      ctx.fillStyle = r.type.trunk;
+      ctx.fillRect(sx + 12, sy + 16, 8, 16);
+      // Canopy
+      ctx.fillStyle = r.type.color;
+      ctx.beginPath();
+      ctx.arc(sx + 16, sy + 12, 14, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (r.type.name === 'Rock') {
+      ctx.fillStyle = r.type.color;
+      ctx.beginPath();
+      ctx.ellipse(sx + 16, sy + 20, 14, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#999999';
+      ctx.fillRect(sx + 8, sy + 14, 6, 4);
+    } else if (r.type.name === 'Berry Bush') {
+      ctx.fillStyle = r.type.trunk;
+      ctx.beginPath();
+      ctx.arc(sx + 16, sy + 18, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = r.type.color;
+      for (let b = 0; b < 5; b++) {
+        ctx.fillRect(sx + 8 + b*4, sy + 14 + (b%2)*4, 4, 4);
+      }
+    } else if (r.type.name === 'Crystal') {
+      ctx.fillStyle = r.type.color;
+      ctx.globalAlpha = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(sx + 16, sy + 4);
+      ctx.lineTo(sx + 24, sy + 20);
+      ctx.lineTo(sx + 8, sy + 20);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(sx + 12, sy + 8);
+      ctx.lineTo(sx + 20, sy + 24);
+      ctx.lineTo(sx + 4, sy + 24);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    } else {
+      // Generic
+      ctx.fillStyle = r.type.color;
+      ctx.fillRect(sx + 6, sy + 6, 20, 20);
+      ctx.fillStyle = r.type.trunk;
+      ctx.fillRect(sx + 10, sy + 10, 12, 12);
+    }
+
+    // HP bar if damaged
+    if (r.hp < r.maxHp) {
+      ctx.fillStyle = '#333';
+      ctx.fillRect(sx + 4, sy - 4, 24, 4);
+      ctx.fillStyle = '#44ff44';
+      ctx.fillRect(sx + 4, sy - 4, 24 * (r.hp / r.maxHp), 4);
+    }
+  }
+
+  // Draw drops
+  for (const d of drops) {
+    const sx = d.x * TILE + ox;
+    const sy = d.y * TILE + oy + Math.sin(Date.now()/300) * 3;
+    ctx.fillStyle = '#ffdd00';
+    ctx.globalAlpha = 0.8;
+    ctx.fillRect(sx - 5, sy - 5, 10, 10);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#fff';
+    ctx.font = '9px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(d.item, sx, sy - 8);
+  }
+
+  // Draw animals
+  for (const a of animals) {
+    const sx = a.x * TILE + ox;
+    const sy = a.y * TILE + oy;
+    if (sx < -TILE*2 || sx > canvas.width + TILE*2 || sy < -TILE*2 || sy > canvas.height + TILE*2) continue;
+
+    const s = a.type.size;
+    ctx.fillStyle = a.type.color;
+
+    if (a.type.name === 'Dragon') {
+      // Body
+      ctx.fillRect(sx - 16*s, sy - 12*s, 32*s, 24*s);
+      // Wings
+      ctx.fillStyle = '#aa1111';
+      ctx.beginPath();
+      ctx.moveTo(sx - 10*s, sy - 8*s);
+      ctx.lineTo(sx - 24*s, sy - 20*s);
+      ctx.lineTo(sx - 4*s, sy);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(sx + 10*s, sy - 8*s);
+      ctx.lineTo(sx + 24*s, sy - 20*s);
+      ctx.lineTo(sx + 4*s, sy);
+      ctx.fill();
+      // Eyes
+      ctx.fillStyle = '#ffff00';
+      ctx.fillRect(sx - 8*s, sy - 8*s, 4, 4);
+      ctx.fillRect(sx + 4*s, sy - 8*s, 4, 4);
+      // Fire breath indicator
+      ctx.fillStyle = '#ff6600';
+      ctx.fillRect(sx - 2, sy + 12*s, 4, 6);
+    } else if (a.type.name === 'Unicorn') {
+      // Body
+      ctx.fillRect(sx - 10*s, sy - 6*s, 20*s, 14*s);
+      // Horn
+      ctx.fillStyle = '#ffdd00';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 6*s);
+      ctx.lineTo(sx - 3, sy - 18*s);
+      ctx.lineTo(sx + 3, sy - 6*s);
+      ctx.fill();
+      // Mane
+      ctx.fillStyle = '#ff88ff';
+      ctx.fillRect(sx - 8*s, sy - 6*s, 4, 10*s);
+    } else {
+      // Generic animal body
+      ctx.fillRect(sx - 8*s, sy - 6*s, 16*s, 12*s);
+      // Eyes
+      ctx.fillStyle = '#000';
+      ctx.fillRect(sx - 4*s, sy - 4*s, 2, 2);
+      ctx.fillRect(sx + 2*s, sy - 4*s, 2, 2);
+      // Hostile indicator
+      if (a.type.hostile) {
+        ctx.fillStyle = '#ff0000';
+        ctx.fillRect(sx - 1, sy - 10*s, 2, 4);
+      }
+    }
+
+    // Name
+    ctx.fillStyle = a.type.hostile ? '#ff6666' : '#aaffaa';
+    ctx.font = '9px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(a.type.name, sx, sy - 14 * s);
+
+    // HP bar if damaged
+    if (a.hp < a.maxHp) {
+      const bw = 24 * s;
+      ctx.fillStyle = '#333';
+      ctx.fillRect(sx - bw/2, sy - 18*s, bw, 3);
+      ctx.fillStyle = '#44ff44';
+      ctx.fillRect(sx - bw/2, sy - 18*s, bw * (a.hp / a.maxHp), 3);
+    }
+  }
+
+  // Draw player
+  const px = player.x * TILE + ox;
+  const py = player.y * TILE + oy;
+
+  // Hurt flash
+  if (hurtCooldown > 0 && hurtCooldown % 6 < 3) {
+    ctx.globalAlpha = 0.5;
+  }
+
+  // Minecraft-style blocky character
+  // Body
+  ctx.fillStyle = '#4488ff';
+  ctx.fillRect(px - 8, py - 4, 16, 16);
+  // Head
+  ctx.fillStyle = '#ffcc88';
+  ctx.fillRect(px - 6, py - 16, 12, 12);
+  // Eyes
+  ctx.fillStyle = '#000';
+  if (player.dir === 0) { // facing down
+    ctx.fillRect(px - 3, py - 10, 2, 2);
+    ctx.fillRect(px + 1, py - 10, 2, 2);
+  } else if (player.dir === 2) { // facing up
+    // no eyes visible
+  } else if (player.dir === 1) { // facing left
+    ctx.fillRect(px - 5, py - 10, 2, 2);
+  } else { // facing right
+    ctx.fillRect(px + 3, py - 10, 2, 2);
+  }
+  // Legs
+  ctx.fillStyle = '#555555';
+  ctx.fillRect(px - 6, py + 12, 5, 6);
+  ctx.fillRect(px + 1, py + 12, 5, 6);
+
+  // Weapon in hand
+  const weapon = WEAPONS[currentWeapon];
+  ctx.fillStyle = weapon.cost >= 500000 ? '#ff4444' : weapon.cost >= 5000 ? '#ffaa00' : '#aa8855';
+  const dirOffsets = [[0, 12], [-12, 0], [0, -18], [12, 0]];
+  const wo = dirOffsets[player.dir];
+  ctx.fillRect(px + wo[0] - 2, py + wo[1] - 2, 6, 12);
+
+  ctx.globalAlpha = 1;
+
+  // Draw particles
+  for (const p of particles) {
+    const sx = p.x * TILE + ox;
+    const sy = p.y * TILE + oy;
+    ctx.globalAlpha = p.life / 40;
+    if (p.text) {
+      ctx.fillStyle = p.color;
+      ctx.font = 'bold 14px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(p.text, sx, sy);
+    } else {
+      ctx.fillStyle = p.color;
+      ctx.fillRect(sx - 3, sy - 3, 6, 6);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Mini-map
+  const mmSize = 120;
+  const mmX = canvas.width - mmSize - 10;
+  const mmY = canvas.height - mmSize - 10;
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(mmX - 2, mmY - 2, mmSize + 4, mmSize + 4);
+
+  const mmScale = mmSize / MAP_W;
+  for (let y = 0; y < MAP_H; y += 2) {
+    for (let x = 0; x < MAP_W; x += 2) {
+      const t = map[y][x];
+      if (t === 2 || t === 6 || t === 7) ctx.fillStyle = '#aa9966';
+      else if (t === 1 || t === 5) ctx.fillStyle = '#336622';
+      else if (t === 3) ctx.fillStyle = '#2266cc';
+      else if (t === 4) ctx.fillStyle = '#777766';
+      else ctx.fillStyle = '#44aa33';
+      ctx.fillRect(mmX + x * mmScale, mmY + y * mmScale, mmScale * 2 + 1, mmScale * 2 + 1);
+    }
+  }
+
+  // Player dot on minimap
+  ctx.fillStyle = '#ff0000';
+  ctx.fillRect(mmX + player.x * mmScale - 2, mmY + player.y * mmScale - 2, 4, 4);
+}
+
+// ---- GAME LOOP ----
+function gameLoop() {
+  update();
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+
+gameLoop();
+</script>
+
+</body>
+</html>
